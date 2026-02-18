@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>CRC Error Detection Demo</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<div class="container">
+
+    <header>
+        <h1>CRC (Cyclic Redundancy Check) – Error Detection in Data Frames</h1>
+        <p class="subtitle">
+            Demonstration of how <strong>CRC detects errors</strong> in frames and how
+            <strong>corruption occurs during transmission</strong> between sender and switch.
+        </p>
+    </header>
+
+    {% if check_result and (not data_bits) %}
+        <div class="banner error">{{ check_result }}</div>
+    {% endif %}
+
+    <section class="grid">
+        <!-- Left: Input -->
+        <div class="card">
+            <h2>1. Input</h2>
+            <form method="post" class="form">
+                <label>Text message (optional)</label>
+<input type="text" name="text_message" value="{{ text_message }}" placeholder="e.g. HELLO">
+
+<div class="converter-output">
+    <p><strong>Binary:</strong> <code>{{ text_binary if text_binary else '-' }}</code></p>
+    <p><strong>Hex:</strong> <code>{{ text_hex if text_hex else '-' }}</code></p>
+    <p class="muted small">
+        If <strong>Data bits</strong> is empty, this text is converted to binary and used as data bits.
+    </p>
+</div>
+
+                <label>Data bits (sender)</label>
+                <input type="text" name="data_bits" value="{{ data_bits }}" placeholder="e.g. 1011001" required>
+
+                <label>Generator polynomial (binary)</label>
+                <input type="text" name="generator" value="{{ generator }}" placeholder="e.g. 1101" required>
+
+                <label>Received bits (for checking at receiver)</label>
+                <input type="text" id="check_bits" name="check_bits" value="{{ check_bits }}"
+                       placeholder="Paste final frame, or modify it to simulate error">
+
+                <div class="error-buttons">
+                    <button type="button" class="btn-secondary" id="btn-copy-final">
+                        Copy final frame (no error)
+                    </button>
+                    <button type="button" class="btn-secondary" id="btn-single-error">
+                        Inject single-bit error
+                    </button>
+                    <button type="button" class="btn-secondary" id="btn-burst-error">
+                        Inject burst error
+                    </button>
+                </div>
+
+                <button type="submit">Compute CRC</button>
+            </form>
+
+            <div class="note">
+                <strong>Flow:</strong>
+                <ol>
+                    <li>Enter <em>Data bits</em> and <em>Generator</em>.</li>
+                    <li>Click <strong>Compute CRC</strong> to generate final frame.</li>
+                    <li>Use the buttons to fill/modify <em>Received bits</em>.</li>
+                    <li>Compute again, then click <strong>Run Simulation</strong>.</li>
+                </ol>
+            </div>
+        </div>
+
+        <!-- Right: CRC result -->
+        <div class="card">
+            <h2>2. CRC Calculation</h2>
+
+            {% if remainder %}
+                <p><strong>Original Data:</strong> <code>{{ data_bits }}</code></p>
+                <p><strong>Generator:</strong> <code>{{ generator }}</code></p>
+                <p><strong>Data after appending zeros:</strong> <code>{{ data_appended }}</code></p>
+                <p><strong>CRC (remainder):</strong> <code>{{ remainder }}</code></p>
+                <p><strong>Final Frame (sent bits):</strong> <code id="final-frame">{{ final_frame }}</code></p>
+            {% else %}
+                <p class="muted">Enter inputs and click <strong>Compute CRC</strong> to see results here.</p>
+            {% endif %}
+
+            {% if steps %}
+                <h3>Step-by-step XOR Division</h3>
+                <ol class="steps">
+                    {% for step in steps %}
+                        <li class="step-item">
+                            <span class="step-tag">Step {{ step.step_no }}</span>
+                            <div>
+                                <code>{{ step.operation }}</code><br>
+                                Remaining bits: <code>{{ step.remaining }}</code>
+                            </div>
+                        </li>
+                    {% endfor %}
+                </ol>
+            {% endif %}
+
+            {% if check_result %}
+                <div class="banner info">
+                    <h3>Receiver CRC Check</h3>
+
+                    {% if highlight_sent and highlight_recv %}
+                        <p><strong>Sent vs Received (bit differences highlighted):</strong></p>
+                        <p>
+                            <span class="label-mini">Sent:</span>
+                            <code>{{ highlight_sent|safe }}</code>
+                        </p>
+                        <p>
+                            <span class="label-mini">Recv:</span>
+                            <code>{{ highlight_recv|safe }}</code>
+                        </p>
+                    {% else %}
+                        <p><strong>Received bits:</strong> <code>{{ check_bits }}</code></p>
+                    {% endif %}
+
+                    {% if error_type %}
+                        <p><strong>Error type:</strong> {{ error_type }}</p>
+                    {% endif %}
+
+                    <p class="check-result">{{ check_result }}</p>
+                </div>
+            {% endif %}
+        </div>
+    </section>
+
+    <!-- Simulation + log -->
+    <section class="grid grid-bottom">
+        <!-- Simulation -->
+        <div class="card sim-card">
+            <h2>3. Transmission Simulation (with Corruption)</h2>
+            <p class="muted">
+                Topology: <strong>PC0 → Switch0 → PC1</strong>.<br>
+                Green dot = DATA frame, Red dot = ACK. In error case, noise corrupts bits
+                <strong>midway</strong> on the link and the frame is dropped at Switch0.
+            </p>
+
+            <div class="pt-topology">
+                <!-- cables -->
+                <div class="pt-link link-left"></div>
+                <div class="pt-link link-right"></div>
+
+                <!-- noise icon (mid-link) -->
+                <div id="noise-icon" class="noise-icon">⚡</div>
+
+                <!-- corruption bubble -->
+                <div id="corrupt-bubble" class="corrupt-bubble"></div>
+
+                <!-- left PC -->
+                <div class="pt-node pt-pc pt-left">
+                    <div class="pc-body">
+                        <div class="pc-monitor"></div>
+                        <div class="pc-stand"></div>
+                    </div>
+                    <div class="pt-label">
+                        <div>PC-PT</div>
+                        <div>PC0 (Sender)</div>
+                    </div>
+                </div>
+
+                <!-- switch -->
+                <div class="pt-node pt-switch pt-center">
+                    <div class="switch-body">
+                        <div class="switch-row">
+                            <span class="sw-port"></span>
+                            <span class="sw-port"></span>
+                            <span class="sw-port"></span>
+                            <span class="sw-port"></span>
+                        </div>
+                    </div>
+                    <div class="pt-label">
+                        <div>2960-24TT</div>
+                        <div>Switch0</div>
+                    </div>
+                </div>
+
+                <!-- right PC -->
+                <div class="pt-node pt-pc pt-right">
+                    <div class="pc-body">
+                        <div class="pc-monitor"></div>
+                        <div class="pc-stand"></div>
+                    </div>
+                    <div class="pt-label">
+                        <div>PC-PT</div>
+                        <div>PC1 (Receiver)</div>
+                    </div>
+                </div>
+
+                <!-- moving dots -->
+                <div id="packet-msg" class="pt-packet pt-packet-msg"></div>
+                <div id="packet-ack" class="pt-packet pt-packet-ack"></div>
+            </div>
+
+            <button type="button" id="run-sim">Run Simulation</button>
+            <p id="sim-log" class="sim-log">
+                {% if sim_status %}
+                    Click <strong>Run Simulation</strong> to see how the frame travels and where corruption happens.
+                {% else %}
+                    After computing CRC and receiver bits, click <strong>Run Simulation</strong>.
+                {% endif %}
+            </p>
+        </div>
+
+        <!-- Event log -->
+        <div class="card">
+            <h2>4. Event Log</h2>
+            {% if log_events %}
+                <ul class="log-list">
+                    {% for line in log_events %}
+                        <li>• {{ line }}</li>
+                    {% endfor %}
+                </ul>
+            {% else %}
+                <p class="muted">Logs will appear here after you compute CRC.</p>
+            {% endif %}
+        </div>
+    </section>
+
+    <footer>
+        <p>Mini Project – Error Detection Using CRC in Data Frames</p>
+    </footer>
+</div>
+
+<!-- JS -->
+<script>
+(function () {
+    const finalFrameEl = document.getElementById('final-frame');
+    const checkBitsInput = document.getElementById('check_bits');
+    const btnCopyFinal = document.getElementById('btn-copy-final');
+    const btnSingleError = document.getElementById('btn-single-error');
+    const btnBurstError = document.getElementById('btn-burst-error');
+
+    const runBtn = document.getElementById('run-sim');
+    const msg = document.getElementById('packet-msg');   // DATA
+    const ack = document.getElementById('packet-ack');   // ACK
+    const log = document.getElementById('sim-log');
+    const noiseIcon = document.getElementById('noise-icon');
+    const corruptBubble = document.getElementById('corrupt-bubble');
+
+    const simStatus = "{{ sim_status or '' }}";  // 'no_error' or 'error' or ''
+    const sentBits = "{{ final_frame or '' }}";
+    const recvBits = "{{ check_bits or '' }}";
+    const errorPositionsStr = "{{ error_positions|default([])|join(',') }}";
+    const errorPositions = errorPositionsStr
+        ? errorPositionsStr.split(',').filter(s => s !== '').map(Number)
+        : [];
+
+    function flipBit(str, i) {
+        if (!str || i < 0 || i >= str.length) return str;
+        return str.slice(0, i) + (str[i] === '0' ? '1' : '0') + str.slice(i + 1);
+    }
+
+    // ---- Helper: inject errors in Received bits from final frame ----
+    function setNoError() {
+        if (finalFrameEl) {
+            const f = finalFrameEl.textContent.trim();
+            if (f) checkBitsInput.value = f;
+        }
+    }
+
+    function setSingleError() {
+        if (finalFrameEl) {
+            let f = finalFrameEl.textContent.trim();
+            if (!f) return;
+            const mid = Math.floor(f.length / 2);
+            checkBitsInput.value = flipBit(f, mid);
+        }
+    }
+
+    function setBurstError() {
+        if (finalFrameEl) {
+            let f = finalFrameEl.textContent.trim();
+            if (!f) return;
+            const start = Math.max(0, Math.floor(f.length / 2) - 1);
+            let out = f;
+            for (let i = 0; i < 3; i++) {
+                const idx = start + i;
+                if (idx < out.length) out = flipBit(out, idx);
+            }
+            checkBitsInput.value = out;
+        }
+    }
+
+    btnCopyFinal && btnCopyFinal.addEventListener('click', setNoError);
+    btnSingleError && btnSingleError.addEventListener('click', setSingleError);
+    btnBurstError && btnBurstError.addEventListener('click', setBurstError);
+
+    // ---- Simulation visuals ----
+    function resetSim() {
+        msg.classList.remove('animate-ok', 'animate-error', 'corrupt-flash');
+        ack.classList.remove('animate-ok');
+        noiseIcon.classList.remove('visible');
+        corruptBubble.classList.remove('visible');
+        // force reflow
+        void msg.offsetWidth;
+        void ack.offsetWidth;
+    }
+
+    function playBeep(freq, duration) {
+        try {
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const osc = ctx.createOscillator();
+            osc.frequency.value = freq;
+            osc.connect(ctx.destination);
+            osc.start();
+            setTimeout(() => {
+                osc.stop();
+                ctx.close();
+            }, duration);
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    runBtn && runBtn.addEventListener('click', function () {
+        resetSim();
+
+        if (!simStatus) {
+            log.textContent = "First compute CRC and receiver bits, then run the simulation.";
+            return;
+        }
+
+        // NO ERROR CASE
+        if (simStatus === "no_error") {
+            log.textContent = "PC0 sends DATA frame with correct CRC towards Switch0...";
+            msg.classList.add('animate-ok');
+            playBeep(550, 150);
+
+            setTimeout(() => {
+                log.textContent = "Switch0 checks CRC → OK. Frame forwarded to PC1.";
+            }, 1100);
+
+            setTimeout(() => {
+                log.textContent = "PC1 receives the frame and sends ACK back to PC0...";
+                ack.classList.add('animate-ok');
+                playBeep(800, 150);
+            }, 2300);
+
+            setTimeout(() => {
+                log.textContent = "ACK reaches PC0. Sender knows the frame was received without error.";
+            }, 2300 + 2200);
+
+            return;
+        }
+
+        // ERROR CASE WITH MID-LINK CORRUPTION
+        log.textContent = "PC0 starts sending DATA frame with CRC towards Switch0...";
+        msg.classList.add('animate-error');
+        playBeep(550, 150);
+
+        // Midpoint: show noise & bit flip info
+        setTimeout(() => {
+            noiseIcon.classList.add('visible');
+            msg.classList.add('corrupt-flash');
+
+            let bubbleText = "Noise on the link! Frame corrupted.";
+            if (errorPositions && errorPositions.length && sentBits && recvBits) {
+                bubbleText = "Noise changed bits at positions: " + errorPositions.join(", ") + ".";
+            }
+            corruptBubble.textContent = bubbleText;
+            corruptBubble.classList.add('visible');
+
+            log.textContent = "Noise occurs on the link between PC0 and Switch0 – some bits get flipped.";
+            playBeep(250, 200);
+        }, 800);
+
+        // After drop at switch
+        setTimeout(() => {
+            noiseIcon.classList.remove('visible');
+            corruptBubble.classList.remove('visible');
+            msg.classList.remove('corrupt-flash');
+            log.textContent = "Corrupted frame reaches Switch0. CRC mismatch → frame is DROPPED. No ACK is sent.";
+        }, 2000);
+    });
+})();
+</script>
+
+</body>
+</html>
